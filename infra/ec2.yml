@@ -1,0 +1,201 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Inventario Express - EC2, ECR y despliegue GitHub Actions mediante OIDC y SSM
+
+Parameters:
+  GitHubOwner:
+    Type: String
+    Description: Usuario u organización propietaria del repositorio GitHub
+  GitHubRepo:
+    Type: String
+    Description: Nombre del repositorio GitHub
+  GitHubBranch:
+    Type: String
+    Default: main
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Subred con ruta a Internet Gateway
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues: [t3.micro, t3.small]
+  ExistingOidcProviderArn:
+    Type: String
+    Default: ''
+    Description: ARN del proveedor GitHub OIDC si ya existe en esta cuenta
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  CreateOidcProvider: !Equals [!Ref ExistingOidcProviderArn, '']
+
+Resources:
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateOidcProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  ImageRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: inventario-express
+      ImageScanningConfiguration:
+        ScanOnPush: true
+
+  ServerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTP público para Inventario Express; sin SSH
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly
+
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ServerRole]
+
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref ServerProfile
+      MetadataOptions:
+        HttpTokens: required
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: true
+          DeleteOnTermination: true
+          SubnetId: !Ref PublicSubnetId
+          GroupSet: [!Ref ServerSecurityGroup]
+      Tags:
+        - Key: Name
+          Value: inventario-express
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf install -y docker
+          systemctl enable --now docker
+          systemctl enable --now amazon-ssm-agent
+          cat > /usr/local/bin/deploy-inventario <<'SCRIPT'
+          #!/bin/bash
+          set -euo pipefail
+          image=$1
+          region=$2
+          revision=$3
+          registry=$(printf '%s' "$image" | cut -d/ -f1)
+          aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "$registry"
+          docker pull "$image"
+          docker rm -f inventario-anterior 2>/dev/null || true
+          if docker container inspect inventario >/dev/null 2>&1; then
+            docker stop inventario
+            docker rename inventario inventario-anterior
+          fi
+          if ! docker run -d --name inventario --restart unless-stopped -p 80:3000 \
+            -e "APP_REVISION=$revision" --label "revision=$revision" "$image"; then
+            docker rm -f inventario 2>/dev/null || true
+            if docker container inspect inventario-anterior >/dev/null 2>&1; then
+              docker rename inventario-anterior inventario
+              docker start inventario
+            fi
+            exit 1
+          fi
+          for intento in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1/health | grep -q "\"revision\":\"$revision\""; then
+              docker rm -f inventario-anterior 2>/dev/null || true
+              echo "Desplegado $revision"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs inventario || true
+          docker rm -f inventario
+          if docker container inspect inventario-anterior >/dev/null 2>&1; then
+            docker rename inventario-anterior inventario
+            docker start inventario
+          fi
+          exit 1
+          SCRIPT
+          chmod 755 /usr/local/bin/deploy-inventario
+
+  DeploymentRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - CreateOidcProvider
+                - !Ref GitHubOidcProvider
+                - !Ref ExistingOidcProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub 'repo:${GitHubOwner}/${GitHubRepo}:ref:refs/heads/${GitHubBranch}'
+      Policies:
+        - PolicyName: push-and-deploy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:CompleteLayerUpload
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource: !GetAtt ImageRepository.Arn
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}::document/AWS-RunShellScript'
+                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Server}'
+              - Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: '*'
+              - Effect: Allow
+                Action: ec2:DescribeInstances
+                Resource: '*'
+
+Outputs:
+  InstanceId:
+    Value: !Ref Server
+  PublicUrl:
+    Value: !Sub 'http://${Server.PublicIp}/'
+  DeploymentRoleArn:
+    Value: !GetAtt DeploymentRole.Arn
+  EcrRepository:
+    Value: !Ref ImageRepository

@@ -28,7 +28,9 @@ async function get(url, status = 200) {
   return JSON.parse(body)
 }
 test('GET /health devuelve 200 y el mensaje esperado', async () => {
-  assert.deepEqual(await get('/health'), { status: 'ok', message: 'Sistema de inventario activo' })
+  assert.deepEqual(await get('/health'), {
+    status: 'ok', message: 'Sistema de inventario activo', revision: 'local'
+  })
 })
 test('GET /products devuelve arroz y aceite con su stock', async () => {
   assert.deepEqual(await get('/products'), [

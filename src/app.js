@@ -4,7 +4,11 @@ const products = [
   { id: 1, name: 'Arroz', stock: 25 },
   { id: 2, name: 'Aceite', stock: 10 }
 ]
-app.get('/health', (_, res) => res.json({ status: 'ok', message: 'Sistema de inventario activo' }))
+app.get('/health', (_, res) => res.json({
+  status: 'ok',
+  message: 'Sistema de inventario activo',
+  revision: process.env.APP_REVISION || 'local'
+}))
 app.get('/products', (_, res) => res.json(products))
 app.get('/', (_, res) => res.send(`<!doctype html><html lang="es"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

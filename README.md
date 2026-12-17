@@ -1,5 +1,9 @@
 # Inventario Express
 
+## Despliegue en AWS EC2
+
+El flujo real de CI/CD se encuentra en `.github/workflows/deploy.yml` y la infraestructura en `infra/ec2.yml`. La guía completa de creación, verificación y evidencias está en [docs/despliegue-ec2.md](docs/despliegue-ec2.md). El Jenkinsfile y los scripts `scripts/stage.sh` de la tarea anterior siguen siendo una demostración local y simulada.
+
 API de consulta con datos fijos. Requisitos del agente local macOS o Linux: Git, Node.js 24 con npm, shell POSIX y Docker para construir la imagen real. Ejecutar desde la raíz del repositorio.
 
 Si recibiste el ZIP, descomprímelo y entra en inventario-express. Si Git indica que falta el repositorio, recupera el historial desde la carpeta superior con `git clone historial.bundle inventario-recuperado` y trabaja en inventario-recuperado.
