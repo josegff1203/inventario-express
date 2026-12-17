@@ -57,7 +57,7 @@ AWS documenta la [restricción de confianza OIDC al repositorio y rama](https://
    git push -u origin main
    ```
 
-   La publicación en `main` dispara `.github/workflows/deploy.yml`. También se puede usar **Actions → Probar y desplegar en EC2 → Run workflow**. GitHub debe tener Actions habilitado. Si el repositorio se publica antes de configurar las variables, volver a ejecutar el flujo manualmente.
+   La publicación en `main` dispara `.github/workflows/deploy.yml`. También se puede usar **Actions → Probar y desplegar en EC2 → Run workflow**. GitHub debe tener Actions habilitado. Si todavía faltan variables de AWS, el flujo realiza las pruebas y omite el despliegue; volver a ejecutarlo manualmente cuando estén configuradas.
 
 ## Verificación y evidencia
 

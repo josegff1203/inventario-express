@@ -28,6 +28,7 @@ jobs:
 
   deploy:
     needs: test
+    if: ${{ vars.AWS_REGION != '' && vars.AWS_ROLE_ARN != '' && vars.EC2_INSTANCE_ID != '' && vars.ECR_REPOSITORY != '' }}
     runs-on: ubuntu-latest
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
