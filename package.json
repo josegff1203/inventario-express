@@ -1,0 +1,13 @@
+{
+  "name": "inventario-express",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node src/app.js",
+    "test": "node --test --test-reporter=spec",
+    "build": "node scripts/build.js"
+  },
+  "dependencies": {
+    "express": "5.2.1"
+  }
+}

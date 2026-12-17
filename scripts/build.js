@@ -1,0 +1,5 @@
+const fs = require('node:fs')
+fs.mkdirSync('dist', {recursive: true})
+fs.copyFileSync('src/app.js', 'dist/app.js')
+require('../dist/app')
+console.log('Artefacto verificado: dist/app.js')
